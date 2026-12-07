@@ -1,7 +1,7 @@
 """Supabase: Tabellen (REST) und Bildablage (Storage)."""
 from datetime import datetime, timezone
 
-import requests
+import netz
 
 from config import BUCKET, SUPABASE_KEY, SUPABASE_URL
 
@@ -25,32 +25,32 @@ def now_iso():
 
 
 def select(table, query=""):
-    r = requests.get(f"{SUPABASE_URL}/rest/v1/{table}?{query}", headers=_h(), timeout=30)
+    r = netz.session.get(f"{SUPABASE_URL}/rest/v1/{table}?{query}", headers=_h(), timeout=30)
     return _check(r, f"select {table}").json()
 
 
 def insert(table, row):
-    r = requests.post(f"{SUPABASE_URL}/rest/v1/{table}", json=row, timeout=30,
+    r = netz.session.post(f"{SUPABASE_URL}/rest/v1/{table}", json=row, timeout=30,
                       headers=_h({"Content-Type": "application/json", "Prefer": "return=representation"}))
     return _check(r, f"insert {table}").json()[0]
 
 
 def insert_ignore(table, row):
     """Legt eine Zeile ab und schweigt, wenn sie schon da ist (gleicher Schlüssel)."""
-    r = requests.post(f"{SUPABASE_URL}/rest/v1/{table}", json=row, timeout=30,
+    r = netz.session.post(f"{SUPABASE_URL}/rest/v1/{table}", json=row, timeout=30,
                       headers=_h({"Content-Type": "application/json",
                                   "Prefer": "resolution=ignore-duplicates,return=minimal"}))
     _check(r, f"insert {table}")
 
 
 def delete(table, query):
-    r = requests.delete(f"{SUPABASE_URL}/rest/v1/{table}?{query}", headers=_h(), timeout=30)
+    r = netz.session.delete(f"{SUPABASE_URL}/rest/v1/{table}?{query}", headers=_h(), timeout=30)
     _check(r, f"delete {table}")
 
 
 def update(table, match, values):
     q = "&".join(f"{k}=eq.{v}" for k, v in match.items())
-    r = requests.patch(f"{SUPABASE_URL}/rest/v1/{table}?{q}", json=values, timeout=30,
+    r = netz.session.patch(f"{SUPABASE_URL}/rest/v1/{table}?{q}", json=values, timeout=30,
                        headers=_h({"Content-Type": "application/json"}))
     _check(r, f"update {table}")
 
@@ -61,7 +61,7 @@ def get_setting(key):
 
 
 def set_setting(key, value):
-    r = requests.post(f"{SUPABASE_URL}/rest/v1/settings", timeout=30,
+    r = netz.session.post(f"{SUPABASE_URL}/rest/v1/settings", timeout=30,
                       json={"key": key, "value": str(value), "updated_at": now_iso()},
                       headers=_h({"Content-Type": "application/json",
                                   "Prefer": "resolution=merge-duplicates"}))
@@ -70,7 +70,7 @@ def set_setting(key, value):
 
 def upload(local_path, remote_path):
     with open(local_path, "rb") as f:
-        r = requests.post(f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{remote_path}", data=f.read(),
+        r = netz.session.post(f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{remote_path}", data=f.read(),
                           headers=_h({"Content-Type": "image/jpeg", "x-upsert": "true"}), timeout=60)
     _check(r, "upload")
     return f"{SUPABASE_URL}/storage/v1/object/public/{BUCKET}/{remote_path}"

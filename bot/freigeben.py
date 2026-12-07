@@ -42,11 +42,16 @@ def main():
         return
 
     entwurf = offen[0]
+    import daily
+    if entwurf["nummer"] <= daily.hoechste_nummer():
+        print(f"\nNicht gepostet: Post #{entwurf['nummer']} ist schon online, "
+              f"der Entwurf ist veraltet.")
+        store.update("post_drafts", {"id": entwurf["id"]}, {"status": "expired"})
+        return
     urls = [u for u in entwurf["bild_urls"].split("\n") if u.strip()]
     print(f"\nVeröffentliche Entwurf id {entwurf['id']} mit {len(urls)} Bildern …")
 
     media_id = insta.publish_carousel(urls, entwurf["caption"])
-    import daily
     daily.ersten_kommentar_posten(media_id, entwurf.get("post_json"))
     store.insert("posts", {"nummer": entwurf["nummer"], "topf": entwurf["topf"],
                            "hook": entwurf["hook"], "caption": entwurf["caption"],

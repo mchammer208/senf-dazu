@@ -4,6 +4,8 @@ import json
 
 import requests
 
+import netz
+
 from config import TG_CHAT, TG_TOKEN
 
 API = f"https://api.telegram.org/bot{TG_TOKEN}"
@@ -26,7 +28,7 @@ def send(text, buttons=None, reply_to=None):
         data["reply_markup"] = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in buttons]]}
     if reply_to:
         data["reply_to_message_id"] = reply_to
-    r = requests.post(f"{API}/sendMessage", json=data, timeout=30)
+    r = netz.session.post(f"{API}/sendMessage", json=data, timeout=30)
     r.raise_for_status()
     return r.json()["result"]["message_id"]
 
@@ -35,7 +37,7 @@ def send_photo(path, caption=""):
     if not aktiv():
         return
     with open(path, "rb") as f:
-        requests.post(f"{API}/sendPhoto", data={"chat_id": TG_CHAT, "caption": caption},
+        netz.session.post(f"{API}/sendPhoto", data={"chat_id": TG_CHAT, "caption": caption},
                       files={"photo": f}, timeout=60).raise_for_status()
 
 
@@ -53,7 +55,7 @@ def send_album(pfade, caption=""):
             eintrag.update(caption=caption, parse_mode="HTML")
         medien.append(eintrag)
     try:
-        r = requests.post(f"{API}/sendMediaGroup", timeout=120,
+        r = netz.session.post(f"{API}/sendMediaGroup", timeout=120,
                           data={"chat_id": TG_CHAT, "media": json.dumps(medien)}, files=dateien)
         r.raise_for_status()
     finally:
@@ -67,7 +69,7 @@ def edit(message_id, text):
     if not aktiv():
         print("[Telegram aus] edit:", text[:120])
         return
-    r = requests.post(f"{API}/editMessageText", timeout=30, json={
+    r = netz.session.post(f"{API}/editMessageText", timeout=30, json={
         "chat_id": TG_CHAT, "message_id": message_id, "text": text[:4000], "parse_mode": "HTML"})
     if r.status_code >= 400:
         print(f"editMessageText fehlgeschlagen ({r.status_code}): {r.text[:200]}")
@@ -76,7 +78,7 @@ def edit(message_id, text):
 
 def answer_callback(cb_id, text=""):
     try:
-        r = requests.post(f"{API}/answerCallbackQuery",
+        r = netz.session.post(f"{API}/answerCallbackQuery",
                           json={"callback_query_id": cb_id, "text": text}, timeout=15)
         if r.status_code >= 400:
             print(f"answerCallbackQuery fehlgeschlagen ({r.status_code}): {r.text[:160]}")
@@ -85,7 +87,7 @@ def answer_callback(cb_id, text=""):
 
 
 def updates(offset):
-    r = requests.get(f"{API}/getUpdates", params={"offset": offset, "timeout": 0}, timeout=30)
+    r = netz.session.get(f"{API}/getUpdates", params={"offset": offset, "timeout": 0}, timeout=30)
     r.raise_for_status()
     ergebnis = r.json().get("result", [])
     print(f"getUpdates(offset={offset}) → {len(ergebnis)} Update(s): "
