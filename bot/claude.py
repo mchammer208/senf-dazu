@@ -3,7 +3,7 @@ import json
 import re
 import time
 
-import requests
+import netz
 
 from config import ANTHROPIC_API_KEY, CLAUDE_MODEL
 
@@ -16,7 +16,7 @@ def ask(system, user, max_tokens=2000):
     nachrichten = [{"role": "user", "content": user}]
 
     for versuch in range(4):
-        r = requests.post(
+        r = netz.session.post(
             "https://api.anthropic.com/v1/messages",
             headers={
                 "x-api-key": ANTHROPIC_API_KEY,

@@ -18,12 +18,12 @@ import claude
 import insta
 import store
 import telegram
-from config import BERLIN, HEBEL, POST_FREIGABE, POST_HOUR, TABU, TOEPFE
+from config import BERLIN, HEBEL, POST_FREIGABE, POST_HOUR, SAISON, TABU, TOEPFE
 from render import render
 
 STUFE_2 = """Schärfegrad heute: 2 von 3. Ein klares Urteil über eine verbreitete Gewohnheit.
 Beispiele für die Tonlage – nicht übernehmen, nur als Maß:
-- Wer ohne Vorwarnung anruft, überfällt dich.
+- Ohne Vorwarnung anrufen ist ein Überfall.
 - Beim Wichteln im Büro gewinnt niemand.
 - Der Weihnachtsmarkt ist überteuerter Glühwein im Gedränge."""
 
@@ -36,12 +36,14 @@ der Gewohnheit, nicht nur die Gewohnheit selbst. Beispiele für die Tonlage – 
 Die Grenze unten gilt unverändert: Gewohnheiten ja, Menschen nein."""
 
 
-def system_autor(stufe, hebel):
+def system_autor(stufe, hebel, wer_erlaubt=True):
+    wer_regel = ("Heute darf der Hook mit „Wer“ beginnen, muss aber nicht." if wer_erlaubt
+                 else "Heute beginnt der Hook NICHT mit „Wer“.")
     return f"""Du bist die Redaktion eines deutschen Instagram-Accounts für unpopuläre Meinungen.
 
 Ziel: Eine Meinung, bei der ungefähr die Hälfte der Leute sofort widersprechen WILL – und sich dabei selbst gemeint fühlt.
 
-Das Wichtigste: Richte dich gegen eine GEWOHNHEIT, nicht gegen einen Gegenstand. „Der Brotkanten ist das Schlechteste am Laib“ ist eine Geschmacksfrage, da zuckt man mit der Schulter und scrollt weiter. „Wer ohne Vorwarnung anruft, überfällt dich“ ist ein Urteil über etwas, das viele tun und für richtig halten – da tippen Leute, weil sie sich verteidigen müssen. Nimm immer das Zweite.
+Das Wichtigste: Richte dich gegen eine GEWOHNHEIT, nicht gegen einen Gegenstand. „Der Brotkanten ist das Schlechteste am Laib“ ist eine Geschmacksfrage, da zuckt man mit der Schulter und scrollt weiter. „Ohne Vorwarnung anrufen ist ein Überfall“ ist ein Urteil über etwas, das viele tun und für richtig halten – da tippen Leute, weil sie sich verteidigen müssen. Nimm immer das Zweite.
 
 Die Grenze: Du beurteilst, was Leute TUN – freiwillige Gewohnheiten, Rituale, Umgangsformen. Du beurteilst nie, was Leute SIND. Herkunft, Geschlecht, Alter, Aussehen, Behinderung, Sexualität, Beruf und Einkommen kommen nicht vor, auch nicht angedeutet.
 
@@ -49,6 +51,12 @@ Hebel für heute: {hebel}
 {HEBEL[hebel]}
 
 {STUFE_3 if stufe >= 3 else STUFE_2}
+
+Abwechslung: Die letzten Posts klangen fast alle gleich („Wer X macht, will nur Y“). Das
+nutzt sich ab – wer das dritte Mal dieselbe Satzform liest, scrollt weiter. Wechsle die Form:
+nüchterne Feststellung („Der Weihnachtsmarkt ist …“), Gegenüberstellung („A schlägt B“),
+Gebot („Beim Wichteln gilt: …“), Enthüllung („Niemand mag …“).
+{wer_regel}
 
 Der Hook ist EIN Satz und nichts als das Urteil. Kein zweiter Satz, der die These wieder einfängt. „Wer Kaffee to go holt, trinkt keinen Kaffee. Er trägt ihn spazieren.“ ist genau der Fehler: der Nachklapp ist charmant und nimmt dem Vorwurf damit die Spitze – nach so einem Satz lacht man und scrollt weiter, statt zu widersprechen. Lass den Nachklapp weg, dann bleibt der Streit stehen. (Ausnahme: beim Hebel Heuchelei dürfen es zwei Sätze sein, wenn der zweite die Unterstellung verschärft statt sie aufzulösen.)
 
@@ -98,12 +106,34 @@ def jetzt():
 
 
 def heute_schon_gepostet():
-    """Zählt veröffentlichte Posts und wartende Entwürfe – beides heißt: heute ist erledigt."""
+    """Heute erledigt heißt: schon ein Post online, oder heute schon ein Entwurf
+    angelegt – egal ob er noch wartet oder verworfen wurde. Nach „Verwerfen“ kommt
+    an diesem Tag also kein neuer Entwurf mehr, genau wie es in Telegram angekündigt wird."""
     start = (jetzt().replace(hour=0, minute=0, second=0, microsecond=0)
              .astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     if store.select("posts", f"created_at=gte.{start}&select=id"):
         return True
-    return bool(store.select("post_drafts", f"created_at=gte.{start}&status=eq.pending&select=id"))
+    return bool(store.select("post_drafts",
+                             f"created_at=gte.{start}&status=in.(pending,rejected)&select=id"))
+
+
+def hoechste_nummer():
+    rows = store.select("posts", "select=nummer&order=nummer.desc&limit=1")
+    return rows[0]["nummer"] if rows else 0
+
+
+def alte_entwuerfe_ablaufen():
+    """Liegt noch ein Entwurf von einem früheren Tag herum, verfällt er, sobald der neue
+    kommt. Sonst stehen zwei Entwürfe mit derselben Nummer in Telegram – und wer beide
+    freigibt, hat zwei Posts innerhalb einer Minute (so passiert am 3. und 5.12.)."""
+    for alt in store.select("post_drafts",
+                            "status=eq.pending&select=id,nummer,hook,telegram_message_id"):
+        store.update("post_drafts", {"id": alt["id"]}, {"status": "expired"})
+        print(f"Alter Entwurf id {alt['id']} (#{alt['nummer']}) ist abgelaufen.")
+        if alt.get("telegram_message_id"):
+            telegram.edit(alt["telegram_message_id"],
+                          f"„{telegram.esc(alt['hook'])}“\n\n"
+                          f"⌛ Abgelaufen – heute kommt ein frischer Entwurf.")
 
 
 def topf_waehlen(historie):
@@ -138,18 +168,40 @@ def hebel_waehlen(historie):
     return max(kandidaten, key=lambda x: benutzt.index(x) if x in benutzt else 10**6)
 
 
+def beginnt_mit_wer(hook):
+    return (hook or "").lstrip(" „\"'").lower().startswith("wer ")
+
+
+def wer_erlaubt(hebel, alte_hooks):
+    """„Wer X macht, …“ nur noch beim Hebel Vorwurf – und auch da nur, wenn keiner der
+    letzten drei Posts schon so angefangen hat. Sonst klingt das Profil wie eine Schablone."""
+    return hebel == "Vorwurf" and not any(beginnt_mit_wer(h) for h in alte_hooks[:3])
+
+
+def saison_heute():
+    return SAISON.get(jetzt().month, "")
+
+
 def erzeugen(topf, alte_hooks, stufe=2, hebel=None, versuche=5):
     hebel = hebel or random.choice(list(HEBEL))
+    darf_wer = wer_erlaubt(hebel, alte_hooks)
     liste = "\n".join(f"- {h}" for h in alte_hooks[:120]) or "- (noch keine)"
+    saison = saison_heute()
+    anlass = (f"Jahreszeit und Anlässe gerade: {saison}. Wenn es natürlich zum Themenbereich "
+              f"passt, greif das auf – erzwingen musst du es nicht.\n\n") if saison else ""
     gruende = []
     for _ in range(versuche):
         try:
-            post = claude.ask_json(system_autor(stufe, hebel), (
+            post = claude.ask_json(system_autor(stufe, hebel, darf_wer), (
                 f"Themenbereich heute: {topf}.\n\n"
+                f"{anlass}"
                 f"Diese Meinungen gab es schon – nicht wiederholen, auch nicht sinngemäß:\n{liste}\n\n"
                 "Liefere eine neue."))
             if not laengen_ok(post):
                 gruende.append("Format/Längen daneben")
+                continue
+            if not darf_wer and beginnt_mit_wer(post.get("hook")):
+                gruende.append("Hook beginnt schon wieder mit „Wer“")
                 continue
             urteil = claude.ask_json(SYSTEM_PRUEFER, (
                 f"Neuer Post:\n{post}\n\nBereits gepostete Meinungen:\n{liste}"), max_tokens=800)
@@ -271,6 +323,7 @@ def main():
     caption = caption_bauen(post)
 
     if POST_FREIGABE:
+        alte_entwuerfe_ablaufen()
         entwurf_anlegen(nummer, topf, post, caption, urls, dateien,
                         f"📝 <b>Entwurf für Post #{nummer}</b> · {telegram.esc(topf)}\n"
                         f"Hebel: {telegram.esc(hebel)} · Schärfe {stufe}")

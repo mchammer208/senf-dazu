@@ -2,7 +2,7 @@
 import time
 from datetime import datetime, timedelta, timezone
 
-import requests
+import netz
 
 import store
 from config import GRAPH, IG_TOKEN_SECRET
@@ -26,9 +26,9 @@ def _req(method, path, **params):
     params["access_token"] = token()
     url = f"{GRAPH}/{path}"
     if method == "POST":
-        r = requests.post(url, data=params, timeout=60)
+        r = netz.session.post(url, data=params, timeout=60)
     else:
-        r = requests.get(url, params=params, timeout=60)
+        r = netz.session.get(url, params=params, timeout=60)
     if r.status_code >= 400:
         raise RuntimeError(f"Instagram {method} {path}: {r.status_code} {r.text[:300]}")
     return r.json()
@@ -45,7 +45,7 @@ def refresh_if_needed(tage=7):
     alt = datetime.fromisoformat(s["updated_at"].replace("Z", "+00:00"))
     if datetime.now(timezone.utc) - alt < timedelta(days=tage):
         return False
-    r = requests.get("https://graph.instagram.com/refresh_access_token", timeout=30,
+    r = netz.session.get("https://graph.instagram.com/refresh_access_token", timeout=30,
                      params={"grant_type": "ig_refresh_token", "access_token": s["value"]})
     if r.status_code >= 400:
         raise RuntimeError(f"Token-Erneuerung fehlgeschlagen: {r.status_code} {r.text[:300]}")

@@ -47,6 +47,14 @@ def post_freigabe(aktion, entwurf_id, msg, cb_id):
     print(f"Bearbeite Entwurf {entwurf['id']} (#{entwurf['nummer']}) mit Aktion {aktion}")
 
     if aktion == "pok":
+        import daily as _d
+        if entwurf["nummer"] <= _d.hoechste_nummer():
+            # Diese Nummer ist schon online – zweiter Klick auf einen veralteten Entwurf.
+            store.update("post_drafts", {"id": entwurf["id"]}, {"status": "expired"})
+            telegram.edit(msg["message_id"],
+                          f"{alt}\n\n⌛ Nicht gepostet: Post #{entwurf['nummer']} ist schon online.")
+            telegram.answer_callback(cb_id, "Schon online")
+            return
         try:
             urls = [u for u in entwurf["bild_urls"].split("\n") if u.strip()]
             media_id = insta.publish_carousel(urls, entwurf["caption"])
@@ -57,7 +65,6 @@ def post_freigabe(aktion, entwurf_id, msg, cb_id):
                           f"{telegram.esc(str(e))[:600]}\n\n"
                           f"Der Entwurf bleibt stehen, du kannst es erneut versuchen.")
             return
-        import daily as _d
         _d.ersten_kommentar_posten(media_id, entwurf.get("post_json"))
         store.insert("posts", {"nummer": entwurf["nummer"], "topf": entwurf["topf"],
                                "hook": entwurf["hook"], "caption": entwurf["caption"],
@@ -324,17 +331,60 @@ def main():
     print(f"Wartende Post-Entwürfe danach: {len(danach)}")
 
 
+ALARM_AB = 3   # so viele Läufe in Folge müssen scheitern, bevor du eine Meldung bekommst
+
+
+def fehlschlaege():
+    s = store.get_setting("fehlschlaege_kommentare")
+    try:
+        return int(s["value"]) if s else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def lauf_ok():
+    """Nach einem erfolgreichen Lauf den Zähler zurücksetzen – und Entwarnung geben,
+    falls vorher Alarm geschlagen wurde."""
+    bisher = fehlschlaege()
+    if bisher:
+        store.set_setting("fehlschlaege_kommentare", 0)
+        if bisher >= ALARM_AB:
+            telegram.send(f"✅ <b>Kommentar-Lauf läuft wieder</b> (nach {bisher} Fehlversuchen)")
+
+
+def lauf_fehlgeschlagen(e):
+    """Einzelne Wackler (Verbindung kurz weg) schlucken. Alarm erst, wenn mehrere Läufe
+    hintereinander scheitern – dann ist wirklich etwas kaputt. Danach höchstens alle 6 Stunden."""
+    try:
+        anzahl = fehlschlaege() + 1
+        store.set_setting("fehlschlaege_kommentare", anzahl)
+    except Exception as fehler:
+        # Ist Supabase selbst weg, können wir nicht zählen. Dann still bleiben –
+        # hält der Ausfall an, meldet sich spätestens der tägliche Post.
+        print("Fehlschlag konnte nicht gezählt werden:", repr(fehler))
+        return
+    print(f"Fehlschlag Nr. {anzahl} in Folge (Alarm ab {ALARM_AB}).")
+    if anzahl < ALARM_AB:
+        return
+    letzter = store.get_setting("alarm_kommentare")
+    alt = letzter and datetime.fromisoformat(letzter["updated_at"].replace("Z", "+00:00"))
+    if not alt or datetime.now(timezone.utc) - alt > timedelta(hours=6):
+        store.set_setting("alarm_kommentare", "1")
+        telegram.send(f"🚨 <b>Kommentar-Lauf schlägt seit {anzahl} Läufen fehl</b>\n"
+                      f"{telegram.esc(str(e))[:900]}")
+
+
 if __name__ == "__main__":
     try:
         main()
     except Exception as e:
         traceback.print_exc()
         try:
-            letzter = store.get_setting("alarm_kommentare")
-            alt = letzter and datetime.fromisoformat(letzter["updated_at"].replace("Z", "+00:00"))
-            if not alt or datetime.now(timezone.utc) - alt > timedelta(hours=6):
-                store.set_setting("alarm_kommentare", "1")
-                telegram.send(f"🚨 <b>Kommentar-Lauf fehlgeschlagen</b>\n{telegram.esc(str(e))[:900]}")
+            lauf_fehlgeschlagen(e)
         except Exception:
-            telegram.send(f"🚨 <b>Kommentar-Lauf fehlgeschlagen</b>\n{telegram.esc(str(e))[:900]}")
+            traceback.print_exc()
         sys.exit(1)
+    try:
+        lauf_ok()
+    except Exception:
+        traceback.print_exc()   # Zähler zurücksetzen ist Beiwerk, der Lauf war erfolgreich
