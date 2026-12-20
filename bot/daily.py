@@ -20,6 +20,7 @@ import store
 import telegram
 from config import BERLIN, HEBEL, POST_FREIGABE, POST_HOUR, SAISON, TABU, TOEPFE
 from render import render
+from reel import render_reel
 
 STUFE_2 = """Schärfegrad heute: 2 von 3. Ein klares Urteil über eine verbreitete Gewohnheit.
 Beispiele für die Tonlage – nicht übernehmen, nur als Maß:
@@ -260,13 +261,58 @@ def ersten_kommentar_posten(media_id, post_json):
         return None
 
 
-def entwurf_anlegen(nummer, topf, post, caption, urls, dateien, titel):
-    """Legt einen Entwurf ab und schickt Album plus Knöpfe nach Telegram."""
+def medien_bauen(post, nummer, ordner):
+    """Rendert Karussell und Reel und lädt beides hoch.
+
+    Gibt (Bilddateien, Bild-URLs, Reel-Datei, Reel-URL) zurück. Klemmt das Reel,
+    geht der Entwurf trotzdem raus – dann eben nur als Karussell."""
+    dateien = render(post, ordner)
+    stempel = jetzt().strftime("%Y%m%d-%H%M%S")
+    ablage = f"{nummer:04d}-{stempel}"
+    urls = [store.upload(f, f"{ablage}/{i + 1:02d}.jpg") for i, f in enumerate(dateien)]
+    reel_datei = reel_url = None
+    try:
+        reel_datei, cover_ms = render_reel(post, os.path.join(ordner, "reel.mp4"))
+        reel_url = store.upload(reel_datei, f"{ablage}/reel.mp4", content_type="video/mp4")
+        post["reel_cover_ms"] = cover_ms
+    except Exception as e:
+        traceback.print_exc()
+        print("Reel konnte nicht gebaut werden, Entwurf geht ohne Reel raus:", repr(e))
+        reel_datei = reel_url = None
+    return dateien, urls, reel_datei, reel_url
+
+
+def reel_veroeffentlichen(reel_url, caption, post_json, nummer):
+    """Postet das Reel nach dem Karussell. Scheitert es, bleibt das Karussell trotzdem
+    online und du bekommst eine kurze Meldung. Gibt die Media-ID oder None zurück."""
+    if not reel_url:
+        return None
+    try:
+        daten = json.loads(post_json) if isinstance(post_json, str) else (post_json or {})
+    except (ValueError, TypeError):
+        daten = {}
+    try:
+        media_id = insta.publish_reel(reel_url, caption, daten.get("reel_cover_ms"))
+    except Exception as e:
+        traceback.print_exc()
+        telegram.send(f"⚠️ Karussell #{nummer} ist online, das <b>Reel</b> hat nicht geklappt:\n"
+                      f"{telegram.esc(str(e))[:500]}")
+        return None
+    print("Reel veröffentlicht:", media_id)
+    ersten_kommentar_posten(media_id, daten)
+    return media_id
+
+
+def entwurf_anlegen(nummer, topf, post, caption, urls, dateien, titel, reel_url=None, reel_datei=None):
+    """Legt einen Entwurf ab und schickt Album, Reel-Vorschau und Knöpfe nach Telegram."""
     entwurf = store.insert("post_drafts", {
         "nummer": nummer, "topf": topf, "hook": post["hook"], "caption": caption,
         "schaerfe": post.get("schaerfe"), "hebel": post.get("hebel"),
-        "bild_urls": "\n".join(urls), "post_json": json.dumps(post, ensure_ascii=False)})
+        "bild_urls": "\n".join(urls), "reel_url": reel_url,
+        "post_json": json.dumps(post, ensure_ascii=False)})
     telegram.send_album(dateien, titel)
+    if reel_datei:
+        telegram.send_video(reel_datei, "🎬 Dazu das Reel – geht mit raus, wenn du postest.")
     mid = telegram.send(
         f"„{telegram.esc(post['hook'])}“\n\n"
         f"<b>Bildunterschrift:</b>\n{telegram.esc(caption)}\n\n"
@@ -313,31 +359,35 @@ def main():
     print("Hook:", post["hook"])
 
     ordner = "out" if dry else tempfile.mkdtemp()
-    dateien = render(post, ordner)
     if dry:
-        print("Probelauf fertig:", dateien)
+        dateien = render(post, ordner)
+        reel_datei, _ = render_reel(post, os.path.join(ordner, "reel.mp4"))
+        print("Probelauf fertig:", dateien, reel_datei)
         return dateien, post
 
-    stempel = jetzt().strftime("%Y%m%d-%H%M")
-    urls = [store.upload(f, f"{nummer:04d}-{stempel}/{i + 1:02d}.jpg") for i, f in enumerate(dateien)]
+    dateien, urls, reel_datei, reel_url = medien_bauen(post, nummer, ordner)
     caption = caption_bauen(post)
 
     if POST_FREIGABE:
         alte_entwuerfe_ablaufen()
         entwurf_anlegen(nummer, topf, post, caption, urls, dateien,
                         f"📝 <b>Entwurf für Post #{nummer}</b> · {telegram.esc(topf)}\n"
-                        f"Hebel: {telegram.esc(hebel)} · Schärfe {stufe}")
+                        f"Hebel: {telegram.esc(hebel)} · Schärfe {stufe}",
+                        reel_url=reel_url, reel_datei=reel_datei)
         print("Entwurf wartet auf deine Freigabe.")
         return
 
     media_id = insta.publish_carousel(urls, caption)
     ersten_kommentar_posten(media_id, post)
-    store.insert("posts", {"nummer": nummer, "topf": topf, "hook": post["hook"],
-                           "caption": caption, "ig_media_id": media_id,
-                           "schaerfe": post.get("schaerfe"),
-                           "hebel": post.get("hebel")})
+    zeile = store.insert("posts", {"nummer": nummer, "topf": topf, "hook": post["hook"],
+                                   "caption": caption, "ig_media_id": media_id,
+                                   "schaerfe": post.get("schaerfe"),
+                                   "hebel": post.get("hebel")})
     telegram.send_album(dateien, f"✅ <b>Post #{nummer}</b> ist online\n„{telegram.esc(post['hook'])}“")
     print("Veröffentlicht:", media_id)
+    reel_id = reel_veroeffentlichen(reel_url, caption, post, nummer)
+    if reel_id:
+        store.update("posts", {"id": zeile["id"]}, {"reel_media_id": reel_id})
 
 
 if __name__ == "__main__":

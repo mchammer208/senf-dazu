@@ -41,6 +41,22 @@ def send_photo(path, caption=""):
                       files={"photo": f}, timeout=60).raise_for_status()
 
 
+def send_video(pfad, caption=""):
+    """Schickt das Reel als Vorschau. Klappt das nicht, ist es kein Beinbruch."""
+    if not aktiv():
+        print("[Telegram aus] Video:", pfad)
+        return
+    try:
+        with open(pfad, "rb") as f:
+            r = netz.session.post(f"{API}/sendVideo", timeout=120, files={"video": f},
+                                  data={"chat_id": TG_CHAT, "caption": caption, "parse_mode": "HTML",
+                                        "supports_streaming": "true"})
+        if r.status_code >= 400:
+            print(f"sendVideo fehlgeschlagen ({r.status_code}): {r.text[:200]}")
+    except requests.RequestException as e:
+        print("sendVideo nicht erreichbar:", e)
+
+
 def send_album(pfade, caption=""):
     """Schickt bis zu 10 Bilder als ein Album – so kommt das Karussell am Stück an."""
     if not aktiv():

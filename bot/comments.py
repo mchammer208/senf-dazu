@@ -66,13 +66,21 @@ def post_freigabe(aktion, entwurf_id, msg, cb_id):
                           f"Der Entwurf bleibt stehen, du kannst es erneut versuchen.")
             return
         _d.ersten_kommentar_posten(media_id, entwurf.get("post_json"))
-        store.insert("posts", {"nummer": entwurf["nummer"], "topf": entwurf["topf"],
-                               "hook": entwurf["hook"], "caption": entwurf["caption"],
-                               "ig_media_id": media_id, "schaerfe": entwurf.get("schaerfe"),
-                               "hebel": entwurf.get("hebel")})
+        zeile = store.insert("posts", {"nummer": entwurf["nummer"], "topf": entwurf["topf"],
+                                       "hook": entwurf["hook"], "caption": entwurf["caption"],
+                                       "ig_media_id": media_id, "schaerfe": entwurf.get("schaerfe"),
+                                       "hebel": entwurf.get("hebel")})
         store.update("post_drafts", {"id": entwurf["id"]}, {"status": "published"})
         print("Veröffentlicht:", media_id)
-        telegram.edit(msg["message_id"], f"{alt}\n\n✅ Ist online")
+        telegram.answer_callback(cb_id, "Karussell ist online")
+        telegram.edit(msg["message_id"], f"{alt}\n\n✅ Karussell ist online"
+                      + (" – Reel folgt in ein paar Minuten" if entwurf.get("reel_url") else ""))
+        reel_id = _d.reel_veroeffentlichen(entwurf.get("reel_url"), entwurf["caption"],
+                                           entwurf.get("post_json"), entwurf["nummer"])
+        if reel_id:
+            store.update("posts", {"id": zeile["id"]}, {"reel_media_id": reel_id})
+            telegram.edit(msg["message_id"], f"{alt}\n\n✅ Karussell und Reel sind online")
+        return
 
     elif aktion == "pno":
         store.update("post_drafts", {"id": entwurf["id"]}, {"status": "rejected"})
@@ -93,14 +101,12 @@ def _bauen_und_schicken(nummer, topf, post, titel):
     import tempfile
 
     import daily
-    from render import render
     post["nummer"] = nummer
     post["handle"] = "@" + insta.me()["username"]
-    dateien = render(post, tempfile.mkdtemp())
-    stempel = daily.jetzt().strftime("%Y%m%d-%H%M%S")
-    urls = [store.upload(f, f"{nummer:04d}-{stempel}/{i + 1:02d}.jpg") for i, f in enumerate(dateien)]
+    dateien, urls, reel_datei, reel_url = daily.medien_bauen(post, nummer, tempfile.mkdtemp())
     caption = post.get("caption_fertig") or daily.caption_bauen(post)
-    return daily.entwurf_anlegen(nummer, topf, post, caption, urls, dateien, titel)
+    return daily.entwurf_anlegen(nummer, topf, post, caption, urls, dateien, titel,
+                                 reel_url=reel_url, reel_datei=reel_datei)
 
 
 def neuer_vorschlag(alter_entwurf):
@@ -268,12 +274,15 @@ def eroeffnungskommentare():
 
 def neue_kommentare():
     ich = insta.me()["username"]
-    hooks = {p["ig_media_id"]: (p["nummer"], p["hook"])
-             for p in store.select("posts", "select=nummer,hook,ig_media_id&order=id.desc&limit=30")}
+    hooks = {}
+    for p in store.select("posts", "select=nummer,hook,ig_media_id,reel_media_id&order=id.desc&limit=30"):
+        hooks[p["ig_media_id"]] = (p["nummer"], p["hook"])
+        if p.get("reel_media_id"):                 # Kommentare unterm Reel gehören zum selben Post
+            hooks[p["reel_media_id"]] = (p["nummer"], p["hook"])
     eroeffnung = eroeffnungskommentare()
     grenze = datetime.now(timezone.utc) - timedelta(days=7)
     neu = 0
-    for m in insta.recent_media(10):
+    for m in insta.recent_media(16):   # Karussell + Reel pro Tag
         bekannt = {r["comment_id"] for r in
                    store.select("comment_drafts", f"media_id=eq.{m['id']}&select=comment_id")}
         for c in insta.comments(m["id"]):
