@@ -68,9 +68,9 @@ def set_setting(key, value):
     _check(r, "settings")
 
 
-def upload(local_path, remote_path):
+def upload(local_path, remote_path, content_type="image/jpeg"):
     with open(local_path, "rb") as f:
         r = netz.session.post(f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{remote_path}", data=f.read(),
-                          headers=_h({"Content-Type": "image/jpeg", "x-upsert": "true"}), timeout=60)
+                          headers=_h({"Content-Type": content_type, "x-upsert": "true"}), timeout=120)
     _check(r, "upload")
     return f"{SUPABASE_URL}/storage/v1/object/public/{BUCKET}/{remote_path}"

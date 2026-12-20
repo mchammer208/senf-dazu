@@ -53,11 +53,15 @@ def main():
 
     media_id = insta.publish_carousel(urls, entwurf["caption"])
     daily.ersten_kommentar_posten(media_id, entwurf.get("post_json"))
-    store.insert("posts", {"nummer": entwurf["nummer"], "topf": entwurf["topf"],
-                           "hook": entwurf["hook"], "caption": entwurf["caption"],
-                           "ig_media_id": media_id, "schaerfe": entwurf.get("schaerfe"),
-                           "hebel": entwurf.get("hebel")})
+    zeile = store.insert("posts", {"nummer": entwurf["nummer"], "topf": entwurf["topf"],
+                                   "hook": entwurf["hook"], "caption": entwurf["caption"],
+                                   "ig_media_id": media_id, "schaerfe": entwurf.get("schaerfe"),
+                                   "hebel": entwurf.get("hebel")})
     store.update("post_drafts", {"id": entwurf["id"]}, {"status": "published"})
+    reel_id = daily.reel_veroeffentlichen(entwurf.get("reel_url"), entwurf["caption"],
+                                          entwurf.get("post_json"), entwurf["nummer"])
+    if reel_id:
+        store.update("posts", {"id": zeile["id"]}, {"reel_media_id": reel_id})
 
     # Alle älteren Entwürfe derselben Nummer aus dem Weg räumen
     for alt in offen[1:]:

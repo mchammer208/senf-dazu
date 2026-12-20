@@ -61,7 +61,7 @@ def _warten(container_id, versuche=36):
         if status in ("ERROR", "EXPIRED"):
             raise RuntimeError(f"Container {container_id}: {status}")
         time.sleep(5)
-    raise RuntimeError(f"Container {container_id} hängt nach 3 Minuten noch")
+    raise RuntimeError(f"Container {container_id} hängt nach {versuche * 5 // 60} Minuten noch")
 
 
 def publish_carousel(image_urls, caption):
@@ -73,6 +73,18 @@ def publish_carousel(image_urls, caption):
                      children=",".join(kinder), caption=caption)["id"]
     _warten(karussell)
     return _req("POST", f"{uid}/media_publish", creation_id=karussell)["id"]
+
+
+def publish_reel(video_url, caption, cover_ms=None):
+    """Veröffentlicht ein Reel. share_to_feed=false: Es läuft im Reels-Bereich und bei
+    Nicht-Followern, das Profilraster bleibt aber den Karussells vorbehalten."""
+    uid = me()["user_id"]
+    params = dict(media_type="REELS", video_url=video_url, caption=caption, share_to_feed="false")
+    if cover_ms is not None:
+        params["thumb_offset"] = int(cover_ms)
+    container = _req("POST", f"{uid}/media", **params)["id"]
+    _warten(container, versuche=72)          # Videos brauchen bei Instagram länger, bis 6 Minuten
+    return _req("POST", f"{uid}/media_publish", creation_id=container)["id"]
 
 
 def recent_media(limit=10):
